@@ -16,7 +16,7 @@
 #   is wrong (tab35).
 #   Type 1: every quantity of 10 when its own model is the truth, at its sample sizes.
 #   Type 2 gaps between calls: the mean gap, its CV and the calls per day from the gaps, with
-#     the non-parametric and the model-based bootstraps of 11, under three gap shapes (tab34).
+#     the non-parametric, smoothed and model-based bootstraps of 11, under three gap shapes (tab34).
 #   Type 2 days: the mean daily count (resampling days as 11, or assuming Poisson as 10), the
 #     dispersion, the scan-hours per day, p_work9 and the shares of days of 11, when calls
 #     follow a gamma renewal process or a Poisson process and durations a gamma or lognormal (tab31).
@@ -162,7 +162,10 @@ mc_type1_one <- function() {
 # ---- Type 2 gaps between calls ----------------------------------------------------------------
 # 11 estimates the mean gap (working minutes), its CV and the calls per day from the gaps
 # (lambda_gaps = 540 / mean gap) by resampling the gaps and by a parametric bootstrap of each
-# model fitted to them. Truths: three shapes with the Type 2 mean gap and CV (54.0 minutes and
+# model fitted to them. G6 adds a smoothed resample (as M5 of the durations above), not yet in
+# 11_type2.R, to check whether smoothing matters here the way it does for the duration
+# quantiles -- the gap targets are mean/CV/rate, not quantiles, so the expectation is that it
+# won't. Truths: three shapes with the Type 2 mean gap and CV (54.0 minutes and
 # 0.371) and 208 gaps, as in the data; gaps below 0.3 minutes are raised to 0.3 before a fit,
 # as in 11. The exponential is left out: its CV is 1 by construction, against 0.371 in the data.
 mg <- 54.0; cvg <- 0.371; ng <- 208
@@ -174,7 +177,7 @@ gap_truths <- list(gamma     = function(n) rgamma(n, 1 / cvg^2, 1 / (cvg^2 * mg)
 gap_targets <- c("mean_gap", "gap_cv", "lambda_gaps")
 truth_gaps <- c(mean_gap = mg, gap_cv = cvg, lambda_gaps = 540 / mg)
 gap_methods <- c(G1 = "resample gaps (tab11_type2_gaps)", G2 = "resample gaps, percentile-t (tab11_type2_arrivals)",
-                 G3 = "gamma fit", G4 = "Weibull fit", G5 = "lognormal fit")
+                 G3 = "gamma fit", G4 = "Weibull fit", G5 = "lognormal fit", G6 = "smoothed bootstrap")
 gap_np_stats <- function(X) {            # gap_np_stats() of 11, plus the delta-method se of lambda_gaps (gap_stats() of 11)
   X <- as.matrix(X); mx <- colMeans(X); sx <- col_sd(X)
   rbind(mean_gap = mx, se.mean_gap = sx / sqrt(nrow(X)), gap_cv = sx / mx, lambda_gaps = 540 / mx,
@@ -187,10 +190,16 @@ gap_fit_table <- function(M, x) {        # tab_gap_mod of 11 for one model
 }
 mc_gap_one <- function(x) {
   th <- gap_np_stats(x)[, 1]; star <- gap_np_stats(boot_iid(x, B))
+  # G6: smoothed resample, as the smoothed bootstrap of mc_one() above. mean_gap and lambda_gaps
+  # are not recentred (zero-mean noise does not bias them); gap_cv is, since the kernel noise
+  # inflates the smoothed sample's variance by h^2, exactly as sd is recentred there.
+  h <- bw.nrd0(x); star_sm <- gap_np_stats(pmax(boot_smooth(x, B, h), 0.3))
+  star_sm["gap_cv", ] <- star_sm["gap_cv", ] - (sqrt(mean((x - mean(x))^2) + h^2) / mean(x) - th[["gap_cv"]])
   tabs <- list(G1 = boot_table(th[c("mean_gap", "se.mean_gap", "gap_cv", "lambda_gaps")], star, alpha),
                G2 = boot_table(th[c("lambda_gaps", "se.lambda_gaps")], star, alpha),
                G3 = gap_fit_table(models$gamma, x), G4 = gap_fit_table(models$weibull, x),
-               G5 = gap_fit_table(models$lognormal, x))
+               G5 = gap_fit_table(models$lognormal, x),
+               G6 = boot_table(th[c("mean_gap", "se.mean_gap", "gap_cv", "lambda_gaps")], star_sm, alpha))
   out <- array(NA, c(length(gap_methods), length(gap_targets), 3), list(names(gap_methods), gap_targets, c("estimate", "lower", "upper")))
   for (M in names(tabs)) out[M, rownames(tabs[[M]]), ] <- as.matrix(tabs[[M]][, 1:3])
   out

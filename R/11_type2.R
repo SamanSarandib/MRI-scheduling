@@ -6,16 +6,18 @@
 #   - smoothed:       resample and add N(0, h^2) noise (boot_smooth), centred on the KDE
 #   - parametric:     for each candidate model (exponential, gamma, Weibull, lognormal),
 #                     simulate from its ML fit and refit every sample (boot_param)
-# Arrivals (calls and scan-hours per day, gaps between calls) get the non-parametric bootstrap,
-# and shares of the 21 observed days an exact binomial interval.
+# Arrivals (calls and scan-hours per day) get the non-parametric bootstrap, and shares of the 21
+# observed days an exact binomial interval. The gaps between calls get a non-parametric, a
+# smoothed and a parametric bootstrap per model.
 # A parametric-bootstrap KS test checks which of these models (and the normal) fits, both for the
-# durations and for the time between calls; the gaps also get a non-parametric and a parametric
-# bootstrap per model.
+# durations and for the time between calls.
 # Names follow 10_type1.R (lambda, lambda_gaps, hours, p_work9, p_over_<slot>); share_days_<event>
 # is the share of the 21 observed days with that event.
-# The main table (tab11_type2_main.csv) holds the interval to report for each duration quantity:
-# the smoothed one for q90 and q95, which the plain EDF interval under-covers (30_mc_study.R).
-# Output: output/tab11_type2_{main,durations,arrivals,gaps,gof,gof_gaps}.csv, output/fig12_type2_bootstrap.pdf,
+# The durations main table (tab11_type2_main.csv) reports the smoothed interval for every
+# quantity: in 30_mc_study.R it is never worse than the plain EDF interval and often clearly
+# better (q90/q95), so one method covers everything rather than a pick per quantity. The gaps
+# main table (tab11_type2_gaps_main.csv) keeps the plain non-parametric interval throughout.
+# Output: output/tab11_type2_{main,durations,arrivals,gaps,gaps_main,gof,gof_gaps}.csv, output/fig12_type2_bootstrap.pdf,
 # fig13-14 (durations) and fig15-16 (time between calls): histograms and QQ plots of the fitted
 # models, as fig11 for Type 1; figures are also drawn in RStudio's Plots pane.
 # output/type2.rds, and `type2_inputs` (generators in minutes) for the simulation in Part 2.
@@ -66,8 +68,8 @@ model_stats <- function(M, par) {
 th <- dur_stats(D)[, 1]
 
 # 1. Non-parametric bootstrap: percentile-t for the mean and the shares over the slots,
-#    percentile for sd and quantiles. For q90 and q95 the main table below reports the
-#    smoothed interval of 2. instead. For the shares 30_mc_study.R found that Efron's
+#    percentile for sd and quantiles. The main table below reports the smoothed interval of 2.
+#    for every quantity instead (30_mc_study.R). For the shares 30_mc_study.R found that Efron's
 #    percentile interval, used here before, under-covers P(scan > 60 min) slightly (92.6-94.7%
 #    at n = 209), while the percentile-t interval covers 95.3-96.7%.
 Dstar   <- boot_iid(D, B)                 # kept: the 9-hour risk of the arrivals reuses them
@@ -105,16 +107,14 @@ tab_dur <- do.call(rbind, c(list(long(tab_np, "non-parametric"), long(tab_sm, "s
 tab_dur <- tab_dur[order(match(tab_dur$quantity, rownames(tab_np))), ]
 rownames(tab_dur) <- NULL
 
-# Main table: the interval to report for each quantity. For q90 and q95 that is the smoothed
-# bootstrap. An EDF quantile is one order statistic, so its plain bootstrap distribution is
-# lumpy and too narrow: in 30_mc_study.R the plain percentile interval covers only 84-87% at
-# n = 209, and its upper limit falls below the true quantile up to 11% of the time instead of
-# 2.5%, which understates the slot length. The smoothed interval covers 91-96%. The estimate
-# stays the EDF quantile; the other quantities keep their non-parametric intervals (for the sd
-# the smoothed interval would be slightly better: 93-96% against 92-95%).
-tab_main <- tab_np
-tab_main[q_names, ] <- tab_sm[q_names, ]
-tab_main$method <- ifelse(rownames(tab_main) %in% q_names, "smoothed", "non-parametric")
+# Main table: the smoothed interval, for every quantity. In 30_mc_study.R (tab32, n = 209) the
+# smoothed interval is never worse than the plain one and often clearly better: q90/q95 go from
+# 84-87% coverage to 91-96% (the plain interval's upper limit falls below the true quantile up
+# to 11% of the time instead of 2.5%, understating the slot length), p_over_60 from 90-94% to
+# 95-96%, and mean/sd/p_over_45 tie within a point either way. One method for every row, rather
+# than picking per quantity, is simpler to state and costs nothing.
+tab_main <- tab_sm
+tab_main$method <- "smoothed"
 
 # ---- Goodness of fit: KS distance to each fitted model ------------------------------------
 # The parameters are estimated, so the standard KS p-value is wrong (too large); the null
@@ -211,16 +211,35 @@ gap_model_stats <- function(M, par) {
 }
 th_gap      <- gap_np_stats(60 * G)[, 1]
 tab_gap_np  <- boot_table(th_gap, gap_np_stats(boot_iid(60 * G, B)), alpha)
+
+# Smoothed bootstrap of the gaps, as 2. above for the durations: resample and add N(0, h^2)
+# noise, centred on the KDE. mean_gap needs no centring; gap_cv does, since the noise inflates
+# the smoothed sample's variance by h^2. In 30_mc_study.R (tab34) this lifts gap_cv's coverage
+# from 91-95% to 93-96% and lambda_gaps's from 93-96% to 95-96%, with mean_gap unchanged -- the
+# same pattern as the duration quantiles, because gap_cv and lambda_gaps (like q90/q95) have no
+# percentile-t interval to fall back on.
+hg          <- bw.nrd0(60 * G)
+star_gap_sm <- gap_np_stats(pmax(boot_smooth(60 * G, B, hg), 0.3))
+centre_gap  <- sqrt(mean((60 * G - mean(60 * G))^2) + hg^2) / mean(60 * G)
+star_gap_sm["gap_cv", ] <- star_gap_sm["gap_cv", ] - (centre_gap - th_gap[["gap_cv"]])
+tab_gap_sm  <- boot_table(th_gap, star_gap_sm, alpha)
+
 gap_par_star <- lapply(names(models), function(m)
   models[[m]]$fit(pmax(boot_param(function(k) models[[m]]$r(k, gap_fits[[m]]), length(Gm), B), 0.3)))
 names(gap_par_star) <- names(models)
 tab_gap_mod <- lapply(names(models), function(m)
   boot_table(gap_model_stats(models[[m]], gap_fits[[m]])[, 1], gap_model_stats(models[[m]], gap_par_star[[m]]), alpha))
 names(tab_gap_mod) <- names(models)
-tab_gaps <- do.call(rbind, c(list(long(tab_gap_np, "non-parametric")),
+tab_gaps <- do.call(rbind, c(list(long(tab_gap_np, "non-parametric"), long(tab_gap_sm, "smoothed")),
                              lapply(names(tab_gap_mod), function(m) long(tab_gap_mod[[m]], m))))
 tab_gaps <- tab_gaps[order(match(tab_gaps$quantity, rownames(tab_gap_np))), ]
 rownames(tab_gaps) <- NULL
+
+# Main table: the non-parametric interval, for every quantity. The smoothed interval (above) is
+# still computed and reported in tab_gaps for comparison, but the main table keeps the plain EDF
+# bootstrap for gaps.
+tab_gap_main <- tab_gap_np
+tab_gap_main$method <- "non-parametric"
 
 # Busy-day range: 5% and 95% of a day's calls, from the data itself and, for comparison, from
 # a Poisson(lambda) averaged over the bootstrap lambdas (what Type 1 assumes).
@@ -244,7 +263,7 @@ round_df <- function(d) { num <- sapply(d, is.numeric); d[num] <- lapply(d[num],
 cat(sprintf("Type 2: %d scans, %.1f calls per day; bandwidth h = %.2f min.\n", n, mean(N), h))
 cat("\nML fits of the duration models:\n"); for (m in names(fits)) cat(sprintf("  %-12s %s\n", m,
                                                                                paste(sprintf("%s = %.3f", rownames(fits[[m]]), fits[[m]][, 1]), collapse = ", ")))
-cat("\nScan durations, main table (minutes; smoothed intervals for q90 and q95):\n"); print(round_df(tab_main))
+cat("\nScan durations, main table (minutes; smoothed interval throughout):\n"); print(round_df(tab_main))
 cat("\nScan durations, every method (minutes; p_over = share of scans longer than the slot):\n"); print(round_df(tab_dur))
 cat("\nGoodness of fit of the durations (parametric-bootstrap KS test):\n"); print(round(tab_gof, 3))
 cat(sprintf("Not rejected at %.0f%%: %s. A model's intervals hold only when that model is the truth (30_mc_study.R,\ntab35), so the main table assumes none; the model rows are a check.\n",
@@ -253,6 +272,7 @@ cat("\nTime between calls (working minutes): ML fits and KS test:\n")
 for (m in names(gap_fits)) cat(sprintf("  %-12s %s\n", m,
                                        paste(sprintf("%s = %.3f", rownames(gap_fits[[m]]), gap_fits[[m]][, 1]), collapse = ", ")))
 print(round(tab_gof_gaps, 3))
+cat("\nTime between calls, main table (minutes; non-parametric interval throughout):\n"); print(round_df(tab_gap_main))
 cat("\nTime between calls: mean gap (working minutes), CV and calls per day, per method:\n"); print(round_df(tab_gaps))
 cat("\nArrivals (per working day; lambda_gaps from the gaps between calls):\n"); print(round_df(tab_arr))
 cat("\nBusy-day range (calls per day):\n"); print(busy)
@@ -262,6 +282,7 @@ write.csv(round_df(tab_dur), "output/tab11_type2_durations.csv", row.names = FAL
 write.csv(round_df(tab_arr), "output/tab11_type2_arrivals.csv")
 write.csv(round(tab_gof, 3), "output/tab11_type2_gof.csv")
 write.csv(round(tab_gof_gaps, 3), "output/tab11_type2_gof_gaps.csv")
+write.csv(round_df(tab_gap_main), "output/tab11_type2_gaps_main.csv")
 write.csv(round_df(tab_gaps), "output/tab11_type2_gaps.csv", row.names = FALSE)
 
 # ---- Figures ----------------------------------------------------------------------------------
@@ -348,8 +369,9 @@ type2_inputs <- local({
 })
 
 saveRDS(list(estimates = th, main = tab_main, durations = tab_dur, arrivals = tab_arr, gof = tab_gof, gof_gaps = tab_gof_gaps,
-             gap_fits = lapply(gap_fits, function(p) p[, 1]), gaps = tab_gaps,
+             gap_fits = lapply(gap_fits, function(p) p[, 1]), gaps = tab_gaps, gaps_main = tab_gap_main,
              gap_par_star = lapply(gap_par_star, t), busy_day = busy,
              diagnostics = diagnostics, np_star = star_np, sm_star = star_sm, arr_star = star_arr,
+             gap_sm_star = star_gap_sm,
              fits = lapply(fits, function(p) p[, 1]), par_star = lapply(par_star, t),   # B parameter draws per model
              inputs = type2_inputs), "output/type2.rds")
