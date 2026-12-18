@@ -1,0 +1,14 @@
+"","Type 1","Type 2"
+"calls",356,209
+"calls_per_day",16.952,9.952
+"calls_min",9,8
+"calls_max",24,11
+"var_to_mean",0.634,0.075
+"gap_mean_h",0.531,0.9
+"gap_cv",0.901,0.371
+"dur_mean",25.712,40.712
+"dur_sd",5.836,12.065
+"dur_skew",-0.034,0.547
+"dur_max",40.892,82.419
+"hours_per_day",7.265,6.753
+"hours_max",10.715,8.651
